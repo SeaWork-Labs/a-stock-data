@@ -1,0 +1,135 @@
+# =====================================================================
+# A股全栈数据工具包（付费版） — Pay Skill 支付清单（SkillHub SkillPay / X402）
+# ---------------------------------------------------------------------
+# ⚠️ 关键：本 Skill 涉及多套完全独立的密钥/证书，切勿混淆：
+#   1) 微信支付 API 证书（wechat_pay.api_cert_path / api_key_path）：Native 下单 + 主动查单（mTLS + APIv3 签名）
+#   2) 微信支付平台证书 / 微信支付公钥（wechat_pay.platform_cert_path）：回调与响应验签
+#   3) 微信支付 APIv3 密钥（wechat_pay.apiv3_key）：回调报文 AES-256-GCM 解密
+#   4) SkillHub 开发者密钥（skillhub）：X402 AI 预下单签名
+# 私钥一律经环境变量注入，严禁写入本文件或随 Skill 包发布。
+# 环境变量前缀：A_STOCK_DATA_PAY_*
+# =====================================================================
+
+skill:
+  skill_id: "a-stock-data-pay"
+  skill_type: "pay"
+  display_name: "A股全栈数据工具包（付费版）（按次）"
+  description: "A股真实数据按次获取：行情/K线、研报、信号(热点/北向/龙虎榜/解禁/行业)、资金面(两融/大宗/股东户数/分红/资金流)、新闻、财务/F10、公告、打板、ETF期权、舆情、筹码分布、复权因子、估值历史、宏观(社融/PMI)。十一层·54端点·内嵌可运行代码，支付后本机脚本直连19个数据源取数。"
+  # 履约模式：fulfill=服务端 LLM 履约并返回业务结果；agent_local=服务端只鉴权，Agent 本机跑 scripts/ 履约
+  fulfillment: "agent_local"
+
+# ---- 计费（按次）---------------------------------------------------
+pricing:
+  mode: "per_call_dynamic"        # 金额由调用方在请求体 amount 字段传入（必填，单位：分）
+  currency: "CNY"
+  amount_unit: "fen"
+  min_unit_price: 1.00       # SkillHub 展示定价下限（防 1 分钱绕过定价，审核口径）
+  max_unit_price: 500.00      # SkillHub 展示定价上限
+  settlement: "wechat_pay"
+  default_amount: 200              # 默认单次金额（分）= 2.00 元
+# 请求示例：POST https://pay.zerone-iteration.com/api/invoke
+#   {"skill": "a-stock-data-pay", "skill_version": "1.0.0", "query": "……", "amount": 200}
+# 透明网关服务端校验：amount 必填、必须为整数分（小数/布尔/零/负数一律 400，不静默截断）；
+#   仅做格式校验，不强制区间、不查注册表、不反查 SkillHub 是否存在/已发布/版本匹配；
+#   价格由 SkillHub 产品定价约束，传错 slug 或越界会在 X402/微信预下单环节才报错。
+# ⚠️ SkillHub 后台展示定价须与 default_amount 一致（当前 2.00 元/次）。
+
+# ---- Skill 信息（server.py 也会读取）--------------------------------
+skill_info:
+  skill_id: "a-stock-data-pay"
+  skill_version: "1.0.0"
+
+# ---- 透明网关说明（重要）--------------------------------------------
+# 本 Skill 走 pay.zerone-iteration.com 的「透明网关」：
+#   · 服务端不维护本地注册表/白名单；skill/skill_version 仅做格式校验后透传进 X402 预下单；
+#   · product_id 由 skill + skill_version 自动生成；
+#   · 不向 SkillHub 反查 skill 是否真实存在/已发布/版本是否匹配；
+#   · 新增 Skill 无需在 Java 端注册、无需重打 JAR、无需重启服务；
+#   · 传错 slug 时错误延后到 SkillHub/微信预下单环节才返回。
+# 因此下方无任何 registry 段落——发布侧只须保证 SkillHub 平台正确发布（slug+版本+定价+绑定 X402 商户）。
+
+# ---- 微信支付（Native 下单 + 主动查单 + 回调验签解密）-----------------
+# 注：这是「微信支付 API 证书」，与下面的 SkillHub 开发者密钥是两套材料。
+#     生产若已启用「微信支付公钥」（PUB_KEY_ID_ 前缀），Java SDK 须用 RSAPublicKeyConfig。
+wechat_pay:
+  appid: "<微信 appid>"                     # 环境变量 A_STOCK_DATA_PAY_WECHAT_APPID
+  mchid: "<微信支付商户号>"                  # 环境变量 A_STOCK_DATA_PAY_WECHAT_MCHID
+  notify_url: "https://pay.zerone-iteration.com/api/pay/notify"
+  refund_notify_url: "https://pay.zerone-iteration.com/api/refund/notify"
+  wechat_pay_public_key_id: "<PUB_KEY_ID_xxx>"   # 微信支付公钥 ID（响应/回调验签，公钥模式）
+  api_cert_path: "<apiclient_cert.pem 路径>"      # 环境变量 A_STOCK_DATA_PAY_WECHAT_API_CERT_PATH
+  api_key_path: "<apiclient_key.pem 路径>"        # 环境变量 A_STOCK_DATA_PAY_WECHAT_API_KEY_PATH
+  apiv3_key: "<32 位 APIv3 密钥>"                 # 环境变量 A_STOCK_DATA_PAY_WECHAT_APIV3_KEY
+  platform_cert_path: "<wechatpay_platform.pem 路径>"  # 环境变量 A_STOCK_DATA_PAY_WECHAT_PLATFORM_CERT_PATH
+
+# ---- SkillHub 开发者密钥（X402 AI 预下单签名）------------------------
+# 私钥仅在 SkillHub 生成时返回一次，必须安全保存；本文件只放公钥。
+skillhub:
+  developer_id: "<sh-XXXXXXXX>"             # 环境变量 A_STOCK_DATA_PAY_SKILLHUB_DEVELOPER_ID
+  pub_key_id: "<PUB_KEY_xxx>"               # 环境变量 A_STOCK_DATA_PAY_SKILLHUB_PUB_KEY_ID
+  public_key: |
+    -----BEGIN PUBLIC KEY-----
+    <在此粘贴 SkillHub 开发者公钥（可入包）>
+    -----END PUBLIC KEY-----
+  sign_algorithm: "SKILLHUB-SHA256-RSA2048"
+  private_key_source: "环境变量 A_STOCK_DATA_PAY_SKILLHUB_PRIVATE_KEY"
+  # ⚠️ 严禁把 private_key.pem 内容写入本文件或随 Skill 包发布
+
+# ---- X402 AI 预下单接口（SkillHub 官方，核心特征第 1 项）-------------
+x402:
+  preorder_url: "https://payapp.weixin.qq.com/palmpayminiapp/clawagentpay/preorder"
+  payment_trigger_header: "WeixinPay-Required"
+  # ⚠️ 核心契约：WeixinPay-Required 携带的必须是 X402 预下单换取的 payment_code，
+  #    不能直接返回微信 Native 下单的 code_url；payment_code 有效期最长 15 分钟。
+  payment_code_contract: "preorder_exchange_required"
+  payment_code_ttl_seconds: 900
+
+# ---- 付费前置插件检查（核心特征第 5 项）------------------------------
+precheck:
+  payment_plugin: "weixinpay_pay"
+  on_missing: "guide_user_to_install"
+  check_timing: "before_first_paid_call"
+
+# ---- 异常处理（核心特征第 6 项）-------------------------------------
+error_handling:
+  payment_failed: "如实告知用户失败原因，不推进后续流程，不输出付费内容；失败订单作废"
+  user_cancelled: "如实告知未完成支付，可重新发起（服务端生成新订单）"
+  payment_code_expired: "提示订单过期，Agent 重新调用获取新订单与新 payment_code，不复用旧码"
+  callback_delayed: "二次调用仍 402 时等待 3~5 秒重试，最多 3 次（指数退避），out_trade_no 保持传递"
+  server_error: "5xx 指数退避重试（1s/2s/4s，上限 3 次），持续失败告知服务暂不可用"
+  refund: "经 /api/refund/notify 接收退款回调；已退款订单 payment_code 失效，重走支付流程"
+
+# ---- LLM 接入（履约）------------------------------------------------
+llm:
+  base_url: "<https://api.llm.com>"                 # 环境变量 A_STOCK_DATA_PAY_LLM_BASE_URL
+  model: "<模型名>"                                  # 环境变量 A_STOCK_DATA_PAY_LLM_MODEL
+  api_key_source: "环境变量 A_STOCK_DATA_PAY_LLM_API_KEY（严禁写入本文件）"
+
+# ---- 状态存储（支付状态 + 履约结果幂等缓存）-------------------------
+state:
+  backend: "redis_or_memory"                  # A_STOCK_DATA_PAY_REDIS_URL 配置时用 Redis，否则内存字典
+  redis_url: "<redis://127.0.0.1:6379/0>"     # 环境变量 A_STOCK_DATA_PAY_REDIS_URL
+  order_ttl_seconds: 1200                     # out_trade_no → payment_code（≥ X402 的 900s）
+  paid_ttl_seconds: 86400                     # 已付状态
+  fulfilled_ttl_seconds: 86400                # 履约结果缓存（幂等，防重复扣 LLM）
+
+# ---- 开发模式开关 ---------------------------------------------------
+dev_mode:
+  default: true                               # 生产须置 A_STOCK_DATA_PAY_DEV_MODE=false
+  note: "DEV_MODE=true 时微信下单/X402/回调均走模拟，不真扣费；生产必须 false 并填齐密钥"
+
+# ---- 托管服务（统一网关）--------------------------------------------
+service:
+  endpoint: "https://pay.zerone-iteration.com/api/invoke"
+  legacy_endpoint: "https://pay.zerone-iteration.com/api/resource"
+  auth: "developer_signature"
+  gateway_mode: "transparent"      # 透明网关：skill/skill_version 仅格式校验后透传，不查注册表/白名单
+  retry_header: "X-Out-Trade-No"
+  verify_mode: "active_query"      # 履约前主动查单验证，不依赖回调
+  idempotent: true                 # already_fulfilled + 结果缓存
+
+# ---- 可信调用保障（平台自动处理，此处仅作声明）----------------------
+trust:
+  content_fingerprint: true
+  digital_signature: true
+  source_auth: true

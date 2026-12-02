@@ -1,0 +1,28 @@
+# A股全栈数据工具包（付费版）— 可配置参数
+# 首次对话时向用户收集实际值；未提供时使用以下默认值。
+# 本文件为业务参数，与支付无关；如业务无需用户自定义阈值可删除本文件。
+
+business:
+  # 东财系接口最小请求间隔(秒)，批量任务调大防封（统一走 em_get() 限流）
+  em_min_interval: 0.6
+  # 数据源优先级（按封 IP 风险，mootdx/第三方 不封 IP 优先）
+  default_source_priority: "mootdx,third-party,eastmoney,baostock,sina,cninfo,10jqka,sw,pc,pbc"
+  # 北向资金口径说明
+  north_bound_note: "沪股通分钟级实时可用；深股通近期上游披露收紧仅供参考"
+  # baostock 是否支持北交所（官方不支持，老号段须用新码 920xxx）
+  bj_exchange_support: false
+
+defaults:
+  enabled: true
+  output_format: "markdown"     # markdown / table / json
+  include_source: true          # 结果标注数据来源
+  include_timestamp: true       # 结果标注口径时间（实时/日频/区间）
+
+# 风险或质量分级阈值：整体等级取最高单项
+levels:
+  high: "数据源被封且备胎不可用 / 数据无法取得 → 标注未获取，不编造"
+  medium: "部分字段缺失 / 北交所号段不支持(baostock) → 注明缺失项与限制"
+  low: "全量取得 → 正常交付"
+
+# ⚠️ 每个默认值都应在 SKILL.md 的「First-Use Configuration」表格中列出，
+#    并在未提供时提示用户可按实际情况调整。
